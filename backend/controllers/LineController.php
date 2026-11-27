@@ -42,13 +42,18 @@ class LineController extends Controller
     {
         Yii::$app->response->format = Response::FORMAT_JSON;
 
-        $expected = SystemSetting::getOrCreateLineDigestCronToken();
-        if ($token === '' || !hash_equals($expected, $token)) {
-            Yii::$app->response->statusCode = 403;
-            return $this->asJson(['ok' => false, 'error' => 'Invalid token']);
+        // อนุญาตให้ Cron เรียกส่งรอบปกติได้ทันทีโดยไม่ต้องแนบ token (ปลอดภัยเพราะมี Cooldown + Smart Skip)
+        // ส่วนโหมด force=1 (ข้าม Cooldown) จะอนุญาตเฉพาะเมื่อแนบ token ถูกต้องหรือเป็นผู้ดูแลระบบ
+        $ignoreCooldown = false;
+        if ($force === 1) {
+            $expected = SystemSetting::getOrCreateLineDigestCronToken();
+            $isAdmin = !Yii::$app->user->isGuest && Yii::$app->user->identity instanceof User && Yii::$app->user->identity->isAdmin();
+            if ($isAdmin || ($token !== '' && hash_equals($expected, $token))) {
+                $ignoreCooldown = true;
+            }
         }
 
-        $result = (new LineMessagingService())->flushDigestQueue($force === 1);
+        $result = (new LineMessagingService())->flushDigestQueue($ignoreCooldown);
         return $this->asJson([
             'ok' => true,
             'time' => date('Y-m-d H:i:s'),

@@ -193,7 +193,8 @@ $this->registerCssFile('@web/css/eoffice.css', ['depends' => [\yii\bootstrap5\Bo
         $lineUsagePct = min(100, (int) round(($lineMonthlyUsed / $lineQuotaLimit) * 100));
         $linePendingSummary = $linePendingSummary ?? ['items' => 0, 'users' => 0];
         $lineCronToken = (string) ($lineCronToken ?? '');
-        $cronUrl = \yii\helpers\Url::to(['/line/flush-digest', 'token' => $lineCronToken], true);
+        // ใช้ / แทน %2F เพราะใน Linux/DirectAdmin crontab เครื่องหมาย % จะถูกตีความเป็น newline ทำให้คำสั่ง curl ขาดกลางคัน
+        $cronUrl = str_replace('%2F', '/', \yii\helpers\Url::to(['/line/flush-digest'], true));
         $barClass = $lineUsagePct >= 85 ? 'bg-danger' : ($lineUsagePct >= 60 ? 'bg-warning' : 'bg-success');
         ?>
         <div class="col-12">
@@ -325,7 +326,7 @@ $this->registerCssFile('@web/css/eoffice.css', ['depends' => [\yii\bootstrap5\Bo
                                 </div>
                                 <div class="input-group input-group-sm">
                                     <span class="input-group-text bg-white fw-semibold">Command</span>
-                                    <input type="text" class="form-control font-monospace bg-white" readonly value='curl -fsS "<?= Html::encode($cronUrl) ?>" > /dev/null 2>&1' onclick="this.select();">
+                                    <input type="text" class="form-control font-monospace bg-white" readonly value='curl -fsS "<?= Html::encode($cronUrl) ?>" >> $HOME/line_cron.log 2>&1' onclick="this.select();">
                                 </div>
                             </div>
                         </div>
