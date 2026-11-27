@@ -22,6 +22,7 @@ use yii\db\ActiveRecord;
  * @property string $urgency
  * @property string $confidentiality
  * @property int|null $department_id
+ * @property string|null $department_other_text
  * @property int|null $approver_id
  * @property string|null $due_date
  * @property string $status
@@ -41,6 +42,11 @@ class Document extends ActiveRecord
     public const URGENCY_URGENT = 'urgent';
     public const URGENCY_VERY_URGENT = 'very_urgent';
     public const URGENCY_MOST_URGENT = 'most_urgent';
+
+    public const DEPARTMENT_OTHER_VALUE = 'other';
+
+    /** @var bool ระบุว่าผู้ใช้เลือกตัวเลือก "อื่น ๆ" จากฟอร์ม */
+    public bool $isOtherDepartmentSelection = false;
 
     public static function tableName(): string
     {
@@ -66,6 +72,9 @@ class Document extends ActiveRecord
             [['receive_date', 'receive_time', 'external_date', 'due_date'], 'safe'],
             [['department_id', 'approver_id'], 'integer'],
             [['note', 'summary'], 'string'],
+            [['department_other_text'], 'trim'],
+            [['department_other_text'], 'string', 'max' => 120],
+            [['department_other_text'], 'required', 'when' => static fn (self $m): bool => $m->isOtherDepartmentSelection, 'message' => 'กรุณาระบุชื่อหน่วยงานหรือผู้รับผิดชอบในช่อง "อื่น ๆ"'],
             [['receive_no'], 'string', 'max' => 50],
             [['external_no'], 'string', 'max' => 120],
             [['sender'], 'string', 'max' => 255],
@@ -75,6 +84,40 @@ class Document extends ActiveRecord
             [['department_id'], 'exist', 'targetClass' => Department::class, 'targetAttribute' => ['department_id' => 'id']],
             [['approver_id'], 'exist', 'targetClass' => User::class, 'targetAttribute' => ['approver_id' => 'id']],
         ];
+    }
+
+    public function beforeValidate(): bool
+    {
+        if (!parent::beforeValidate()) {
+            return false;
+        }
+
+        if ((string) $this->department_id === self::DEPARTMENT_OTHER_VALUE) {
+            $this->isOtherDepartmentSelection = true;
+            $generalDept = Department::findOne(['code' => 'general']);
+            if ($generalDept !== null) {
+                $this->department_id = (int) $generalDept->id;
+            } else {
+                $this->department_id = null;
+            }
+        } else {
+            // หากเลือกกลุ่มงานปกติ (1-5) ให้ล้างข้อความ "อื่น ๆ" ออก
+            if (!$this->isOtherDepartmentSelection) {
+                $this->department_other_text = null;
+            }
+        }
+
+        return true;
+    }
+
+    public function departmentDisplayLabel(): string
+    {
+        $base = $this->department?->name ?? '-';
+        $other = trim((string) ($this->department_other_text ?? ''));
+        if ($other !== '') {
+            return ($this->department?->name ?? 'กลุ่มบริหารทั่วไป') . ' (อื่น ๆ: ' . $other . ')';
+        }
+        return $base;
     }
 
     public function beforeSave($insert): bool
@@ -105,6 +148,7 @@ class Document extends ActiveRecord
             'urgency' => 'ความเร่งด่วน',
             'confidentiality' => 'ชั้นความลับ',
             'department_id' => 'กลุ่มงานที่เกี่ยวข้อง',
+            'department_other_text' => 'ระบุข้อความตราประทับ (อื่น ๆ)',
             'approver_id' => 'ผู้ตรวจสอบ/อนุมัติ',
             'due_date' => 'วันครบกำหนด',
             'status' => 'สถานะ',

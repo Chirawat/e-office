@@ -602,18 +602,41 @@ class DocumentController extends Controller
             return $this->redirect(['view', 'id' => $model->id]);
         }
 
-        // กรณีตรวจพบว่าติ๊กกลุ่มงานผิด ผู้ตรวจสอบสามารถแก้ไขกลุ่มงานใหม่ได้ทันที
-        $newDeptId = (int) Yii::$app->request->post('department_id', 0);
+        // กรณีตรวจพบว่าติ๊กกลุ่มงานผิด ผู้ตรวจสอบสามารถแก้ไขกลุ่มงานใหม่ได้ทันที (รองรับข้อ 6 "อื่น ๆ" ด้วย)
+        $rawDeptId = trim((string) Yii::$app->request->post('department_id', ''));
+        $rawOtherText = trim((string) Yii::$app->request->post('department_other_text', ''));
         $deptChangedNote = '';
-        $newDept = null;
-        if ($newDeptId > 0 && $newDeptId !== (int) $model->department_id) {
-            $newDept = Department::findOne(['id' => $newDeptId, 'is_active' => true]);
-            if ($newDept !== null) {
-                $oldDeptName = $model->department?->name ?? 'ไม่ระบุ';
-                $model->department_id = $newDept->id;
-                $model->save(false, ['department_id']);
-                $model->refresh();
-                $deptChangedNote = " (ผู้ตรวจสอบแก้ไขกลุ่มงานจาก {$oldDeptName} เป็น {$newDept->name})";
+        $oldLabel = $model->departmentDisplayLabel();
+
+        if ($rawDeptId === Document::DEPARTMENT_OTHER_VALUE) {
+            if ($rawOtherText === '') {
+                Yii::$app->session->setFlash('warning', 'กรุณาระบุข้อความในช่อง "อื่น ๆ" ก่อนกดอนุมัติ');
+                return $this->redirect(['view', 'id' => $model->id]);
+            }
+            $generalDept = Department::findOne(['code' => 'general', 'is_active' => true]);
+            if ($generalDept !== null) {
+                $changed = ((int) $model->department_id !== (int) $generalDept->id)
+                    || (trim((string) ($model->department_other_text ?? '')) !== $rawOtherText);
+                if ($changed) {
+                    $model->department_id = $generalDept->id;
+                    $model->department_other_text = mb_substr($rawOtherText, 0, 120, 'UTF-8');
+                    $model->save(false, ['department_id', 'department_other_text']);
+                    $model->refresh();
+                    $deptChangedNote = " (ผู้ตรวจสอบแก้ไขกลุ่มงานจาก {$oldLabel} เป็น {$model->departmentDisplayLabel()})";
+                }
+            }
+        } else {
+            $newDeptId = (int) $rawDeptId;
+            if ($newDeptId > 0) {
+                $newDept = Department::findOne(['id' => $newDeptId, 'is_active' => true]);
+                $hadOtherText = trim((string) ($model->department_other_text ?? '')) !== '';
+                if ($newDept !== null && ($newDeptId !== (int) $model->department_id || $hadOtherText)) {
+                    $model->department_id = $newDept->id;
+                    $model->department_other_text = null;
+                    $model->save(false, ['department_id', 'department_other_text']);
+                    $model->refresh();
+                    $deptChangedNote = " (ผู้ตรวจสอบแก้ไขกลุ่มงานจาก {$oldLabel} เป็น {$newDept->name})";
+                }
             }
         }
 
@@ -1190,18 +1213,18 @@ class DocumentController extends Controller
 
     public function actionGenerateStampedPdf(int $id): Response
     {
-        $this->requireRole([User::ROLE_OFFICER], 'เฉพาะเจ้าหน้าที่ธุรการเท่านั้นที่สร้าง PDF ประทับตราใหม่ได้');
+        $this->requireRole([User::ROLE_ADMIN, User::ROLE_OFFICER], 'เฉพาะผู้ดูแลระบบหรือเจ้าหน้าที่ธุรการเท่านั้นที่สร้าง PDF ประทับตราใหม่ได้');
 
         $model = $this->findModel($id);
 
         try {
             $service = new PdfStampService();
             $service->generate($model);
-            $this->saveAudit($model, 'document.stamped_pdf_generated', 'สร้าง PDF ฉบับประทับตรา');
-            Yii::$app->session->setFlash('success', 'สร้าง PDF ฉบับประทับตราเรียบร้อยแล้ว');
+            $this->saveAudit($model, 'document.stamped_pdf_generated', 'ประทับตราหนังสือ PDF ใหม่จากข้อมูลล่าสุด');
+            Yii::$app->session->setFlash('success', 'ประทับตราหนังสือ PDF ใหม่เรียบร้อยแล้ว');
         } catch (\Throwable $e) {
             Yii::error($e, __METHOD__);
-            Yii::$app->session->setFlash('error', 'ไม่สามารถสร้าง PDF ฉบับประทับตราได้: ' . $e->getMessage());
+            Yii::$app->session->setFlash('error', 'ไม่สามารถประทับตราหนังสือใหม่ได้: ' . $e->getMessage());
         }
 
         return $this->redirect(['view', 'id' => $model->id]);

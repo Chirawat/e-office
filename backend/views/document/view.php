@@ -115,11 +115,21 @@ $statusClass = 'status-badge-' . str_replace('_', '-', $model->status);
 $pdfPath = $model->originalFile?->storage_path;
 $pdfUrl = $pdfPath ? Url::to('@web/' . ltrim($pdfPath, '/')) : null;
 $stampedPdfPath = $model->stampedFile?->storage_path;
-$stampedPdfUrl = $stampedPdfPath ? Url::to('@web/' . ltrim($stampedPdfPath, '/')) : null;
+$stampedPdfVersion = null;
+if ($stampedPdfPath) {
+    $stampedAbsPath = Yii::getAlias('@backend/web/' . ltrim($stampedPdfPath, '/'));
+    if (is_file($stampedAbsPath)) {
+        $stampedPdfVersion = filemtime($stampedAbsPath) ?: time();
+    }
+}
+$stampedPdfUrl = $stampedPdfPath
+    ? Url::to('@web/' . ltrim($stampedPdfPath, '/')) . ($stampedPdfVersion ? '?v=' . $stampedPdfVersion : '')
+    : null;
 $previewPdfUrl = $stampedPdfUrl ?: $pdfUrl;
 $previewLabel = $stampedPdfUrl ? 'PDF ฉบับประทับตรา' : 'PDF ต้นฉบับ';
 $previewImageUrl = $previewImagePath ? Url::to('@web/' . ltrim($previewImagePath, '/')) : null;
 $identity = Yii::$app->user->identity;
+$canRestampDocument = $identity instanceof User && $identity->hasRole([User::ROLE_ADMIN, User::ROLE_OFFICER]);
 $canRegisterDocument = $identity instanceof User && $identity->canRegisterDocument();
 $canSubmitToDeputy = $identity instanceof User && $identity->canSubmitDocumentToDeputy();
 $canGiveDeputyComment = $identity instanceof User && $identity->canGiveDeputyComment($model->department_id);
@@ -267,7 +277,7 @@ foreach ($model->stamps as $stamp) {
 }
 $stampPositionDefaults = [
     DocumentStamp::TYPE_RECEIVE => ['x' => 144, 'y' => 14, 'w' => 58, 'h' => 27, 'label' => 'ตรารับหนังสือ'],
-    DocumentStamp::TYPE_DEPARTMENT => ['x' => 18, 'y' => 210, 'w' => 60, 'h' => 60, 'label' => 'ตรากลุ่มงาน'],
+    DocumentStamp::TYPE_DEPARTMENT => ['x' => 18, 'y' => 210, 'w' => 60, 'h' => 64, 'label' => 'ตรากลุ่มงาน'],
     DocumentStamp::TYPE_DEPUTY_COMMENT => ['x' => 128, 'y' => 170, 'w' => 68, 'h' => 42, 'label' => 'ความเห็นรอง ผอ.'],
     DocumentStamp::TYPE_DIRECTOR_ORDER => ['x' => 132, 'y' => 230, 'w' => 64, 'h' => 38, 'label' => 'คำสั่ง ผอ.'],
 ];
@@ -347,6 +357,14 @@ if ($previewPdfUrl) {
                     <span class="status-badge <?= Html::encode($statusClass) ?>" style="font-size: 0.75rem; padding: 2px 8px; min-height: 24px;">
                         <?= Html::encode($status) ?>
                     </span>
+                    <?php if ($canRestampDocument): ?>
+                        <?= Html::a('<i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i><span class="d-none d-sm-inline">ประทับตราใหม่</span>', ['generate-stamped-pdf', 'id' => $model->id], [
+                            'class' => 'btn btn-sm btn-outline-primary py-1 px-2 text-nowrap ms-1',
+                            'data-confirm' => 'ต้องการประทับตราหนังสือ PDF ใหม่จากข้อมูลล่าสุดในฐานข้อมูลหรือไม่?',
+                            'data-method' => 'post',
+                            'title' => 'ประทับตราหนังสือ PDF ใหม่ (ใช้เมื่อมีการแก้ไขข้อมูลในฐานข้อมูล)',
+                        ]) ?>
+                    <?php endif; ?>
                     <?php if ($canDeleteDocument): ?>
                         <?= Html::a('<i class="bi bi-trash3 me-1" aria-hidden="true"></i><span class="d-none d-sm-inline">ลบหนังสือ</span>', ['delete', 'id' => $model->id], [
                             'class' => 'btn btn-sm btn-outline-danger py-1 px-2 text-nowrap ms-1',
@@ -460,7 +478,7 @@ if ($previewPdfUrl) {
                         <dd class="p-2 bg-light rounded border text-dark small mt-1" style="word-break: break-word; line-height: 1.5; white-space: pre-line; text-indent: 0;"><?= Html::encode(trim((string) ($model->summary ?: $model->subject))) ?></dd>
                     </div>
                     <div><dt>ความเร่งด่วน</dt><dd><?= Html::encode($urgency) ?></dd></div>
-                    <div><dt>กลุ่มงาน</dt><dd><?= Html::encode($model->department->name ?? '-') ?></dd></div>
+                    <div><dt>กลุ่มงาน</dt><dd><?= Html::encode($model->departmentDisplayLabel()) ?></dd></div>
                     <div><dt>ผู้ตรวจ/อนุมัติ</dt><dd><?= Html::encode($model->approver?->displayName() ?? \common\models\SystemSetting::getDocumentApprover()?->displayName() ?? '-') ?></dd></div>
                     <div class="meta-item-stacked">
                         <dt class="d-flex justify-content-between align-items-center">
@@ -588,10 +606,12 @@ if ($previewPdfUrl) {
                                 <label class="form-label fw-semibold mb-0">เห็นสมควรมอบกลุ่มงาน (ตรากลุ่มงาน)</label>
                                 <span class="badge bg-secondary-subtle text-secondary border fw-normal" style="font-size: 0.75rem;">ติ๊กใหม่ได้หากธุรการระบุผิด</span>
                             </div>
+                            <?php $isCurrentOtherDept = trim((string) ($model->department_other_text ?? '')) !== ''; ?>
                             <div class="border rounded p-2 bg-light">
                                 <?php foreach ($departments as $dept): ?>
+                                    <?php $isCheckedDept = !$isCurrentOtherDept && ((int) $model->department_id === (int) $dept->id); ?>
                                     <div class="form-check my-1">
-                                        <input class="form-check-input review-dept-radio" type="radio" name="review_department_id" id="dept-radio-<?= $dept->id ?>" value="<?= $dept->id ?>" <?= ((int)$model->department_id === (int)$dept->id) ? 'checked' : '' ?> onchange="
+                                        <input class="form-check-input review-dept-radio" type="radio" name="review_department_id" id="dept-radio-<?= $dept->id ?>" value="<?= $dept->id ?>" <?= $isCheckedDept ? 'checked' : '' ?> onchange="
                                             document.querySelectorAll('input[name=\'review_department_id\']').forEach(function(r) {
                                                 const lbl = document.querySelector('label[for=\'' + r.id + '\']');
                                                 if (lbl) {
@@ -604,12 +624,38 @@ if ($previewPdfUrl) {
                                                     }
                                                 }
                                             });
+                                            const otherBox = document.getElementById('review-dept-other-box');
+                                            if (otherBox) otherBox.classList.add('d-none');
                                         ">
-                                        <label class="form-check-label small <?= ((int)$model->department_id === (int)$dept->id) ? 'fw-bold text-primary' : 'text-dark' ?>" for="dept-radio-<?= $dept->id ?>">
+                                        <label class="form-check-label small <?= $isCheckedDept ? 'fw-bold text-primary' : 'text-dark' ?>" for="dept-radio-<?= $dept->id ?>">
                                             <?= Html::encode($dept->name) ?>
                                         </label>
                                     </div>
                                 <?php endforeach; ?>
+                                <div class="form-check my-1">
+                                    <input class="form-check-input review-dept-radio" type="radio" name="review_department_id" id="dept-radio-other" value="other" <?= $isCurrentOtherDept ? 'checked' : '' ?> onchange="
+                                        document.querySelectorAll('input[name=\'review_department_id\']').forEach(function(r) {
+                                            const lbl = document.querySelector('label[for=\'' + r.id + '\']');
+                                            if (lbl) {
+                                                if (r.checked) {
+                                                    lbl.classList.add('fw-bold', 'text-primary');
+                                                    lbl.classList.remove('text-dark');
+                                                } else {
+                                                    lbl.classList.remove('fw-bold', 'text-primary');
+                                                    lbl.classList.add('text-dark');
+                                                }
+                                            }
+                                        });
+                                        const otherBox = document.getElementById('review-dept-other-box');
+                                        if (otherBox) otherBox.classList.remove('d-none');
+                                    ">
+                                    <label class="form-check-label small <?= $isCurrentOtherDept ? 'fw-bold text-primary' : 'text-dark' ?>" for="dept-radio-other">
+                                        อื่น ๆ (กลุ่มบริหารทั่วไปดูแล)
+                                    </label>
+                                </div>
+                                <div id="review-dept-other-box" class="mt-2 ps-3 <?= $isCurrentOtherDept ? '' : 'd-none' ?>">
+                                    <input type="text" id="review-dept-other-text" class="form-control form-control-sm" maxlength="120" value="<?= Html::encode((string) ($model->department_other_text ?? '')) ?>" placeholder="ระบุ เช่น ผอ., สหวิทยาเขต">
+                                </div>
                             </div>
                             <div class="form-text small text-muted">หากพบว่าธุรการติ๊กกลุ่มงานผิด สามารถติ๊กเลือกกลุ่มงานใหม่ที่นี่แล้วกดอนุมัติได้ทันที ตราประทับจะปรับเป็นกลุ่มงานใหม่โดยอัตโนมัติ</div>
                         </div>
@@ -625,7 +671,8 @@ if ($previewPdfUrl) {
                             <?= Html::beginForm(['approver-approve', 'id' => $model->id], 'post', ['class' => 'mb-0', 'id' => 'form-approver-approve']) ?>
                                 <?= $csrf ?>
                                 <?= Html::hiddenInput('comment', '', ['id' => 'hidden-approve-comment']) ?>
-                                <?= Html::hiddenInput('department_id', (string) $model->department_id, ['id' => 'hidden-approve-department-id']) ?>
+                                <?= Html::hiddenInput('department_id', $isCurrentOtherDept ? 'other' : (string) $model->department_id, ['id' => 'hidden-approve-department-id']) ?>
+                                <?= Html::hiddenInput('department_other_text', (string) ($model->department_other_text ?? ''), ['id' => 'hidden-approve-department-other-text']) ?>
                                 <?= Html::submitButton('<i class="bi bi-check-circle me-1"></i><span>อนุมัติและเสนอรอง ผอ.</span>', [
                                     'class' => 'btn btn-success w-100',
                                     'onclick' => "
@@ -633,6 +680,17 @@ if ($previewPdfUrl) {
                                         const checkedDept = document.querySelector('input[name=\"review_department_id\"]:checked');
                                         if (checkedDept) {
                                             document.getElementById('hidden-approve-department-id').value = checkedDept.value;
+                                            if (checkedDept.value === 'other') {
+                                                const otherTxt = (document.getElementById('review-dept-other-text')?.value || '').trim();
+                                                if (!otherTxt) {
+                                                    alert('กรุณาระบุข้อความในช่อง อื่น ๆ ก่อนกดอนุมัติ');
+                                                    document.getElementById('review-dept-other-text')?.focus();
+                                                    return false;
+                                                }
+                                                document.getElementById('hidden-approve-department-other-text').value = otherTxt;
+                                            } else {
+                                                document.getElementById('hidden-approve-department-other-text').value = '';
+                                            }
                                         }
                                     ",
                                 ]) ?>
@@ -797,7 +855,7 @@ if ($previewPdfUrl) {
                             <i class="bi bi-info-circle-fill fs-5 text-info"></i>
                             <div>
                                 <strong>รอการพิจารณาจากรองผู้อำนวยการ</strong><br>
-                                เอกสารนี้อยู่ในสายบังคับบัญชาของ <strong><?= Html::encode($model->department ? $model->department->name : 'กลุ่มงานที่เกี่ยวข้อง') ?></strong>
+                                เอกสารนี้อยู่ในสายบังคับบัญชาของ <strong><?= Html::encode($model->department ? $model->departmentDisplayLabel() : 'กลุ่มงานที่เกี่ยวข้อง') ?></strong>
                             </div>
                         </div>
                     <?php endif; ?>

@@ -248,7 +248,8 @@ class PdfStampService extends Component
         $currY = $pdf->GetY() + 0.5;
 
         // 4. รายการกลุ่มงาน
-        $checkedCode = $document->department?->code;
+        $otherText = trim((string) ($document->department_other_text ?? ''));
+        $checkedCode = $otherText !== '' ? null : $document->department?->code;
         $departments = [
             'academic' => 'กลุ่มบริหารวิชาการ',
             'personnel' => 'กลุ่มบริหารบุคคล',
@@ -262,6 +263,16 @@ class PdfStampService extends Component
             $prefix = ($checkedCode === $code) ? '[ / ] ' : '[   ] ';
             $pdf->SetXY($currX, $currY);
             $pdf->Cell($innerW, 3.8, $prefix . $name, 0, 2, 'L');
+            $currY = $pdf->GetY();
+        }
+
+        // รายการที่ 6: อื่น ๆ ....... (กลุ่มบริหารทั่วไปดูแล)
+        $pdf->SetXY($currX, $currY);
+        if ($otherText !== '') {
+            $pdf->MultiCell($innerW, 3.8, '[ / ] อื่น ๆ ' . $otherText, 0, 'L', false, 1, $currX, $currY);
+            $currY = $pdf->GetY();
+        } else {
+            $pdf->Cell($innerW, 3.8, '[   ] อื่น ๆ ...........................', 0, 2, 'L');
             $currY = $pdf->GetY();
         }
 

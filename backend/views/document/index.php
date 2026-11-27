@@ -376,7 +376,7 @@ $pagination = $dataProvider->getPagination();
                                         <span>• เลขที่: <?= Html::encode($doc->external_no) ?></span>
                                     <?php endif; ?>
                                     <?php if ($doc->department !== null): ?>
-                                        <span>• สังกัด: <?= Html::encode($doc->department->name) ?></span>
+                                        <span>• สังกัด: <?= Html::encode($doc->departmentDisplayLabel()) ?></span>
                                     <?php endif; ?>
                                     <?php if (!empty($doc->note)): ?>
                                         <span>• หมายเหตุ: <?= Html::encode($doc->note) ?></span>

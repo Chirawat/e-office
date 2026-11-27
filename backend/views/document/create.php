@@ -26,6 +26,17 @@ $this->registerJsFile('@web/js/pdf-lib.min.js', ['position' => \yii\web\View::PO
 $this->registerJsFile('@web/js/pdf-normalizer.js?v=2', ['position' => \yii\web\View::POS_END]);
 
 $departmentItems = ArrayHelper::map($departments, 'id', 'name');
+$departmentItems[Document::DEPARTMENT_OTHER_VALUE] = 'อื่น ๆ (ระบุ — กลุ่มบริหารทั่วไปดูแล)';
+$generalDeptId = null;
+foreach ($departments as $dept) {
+    if ($dept->code === 'general') {
+        $generalDeptId = (int) $dept->id;
+        break;
+    }
+}
+$selectedDepartmentValue = ($form->document->isOtherDepartmentSelection || trim((string) ($form->document->department_other_text ?? '')) !== '')
+    ? Document::DEPARTMENT_OTHER_VALUE
+    : $form->document->department_id;
 $allUserItems = ArrayHelper::map($allUsers ?? [], 'id', static fn (\common\models\User $u): string => $u->displayName() . ' (' . $u->roleLabel() . ')');
 $thaiDate = static function (?string $date): string {
     if ($date === null || $date === '') {
@@ -112,8 +123,19 @@ $thaiTime = static function (?string $time): string {
             <div class="row">
                 <div class="col-md-6">
                     <?= $activeForm->field($form->document, 'department_id')
-                        ->dropDownList($departmentItems, ['prompt' => 'เลือกกลุ่มงาน (กำหนดสายบังคับบัญชา)'])
+                        ->dropDownList($departmentItems, [
+                            'prompt' => 'เลือกกลุ่มงาน (กำหนดสายบังคับบัญชา)',
+                            'value' => $selectedDepartmentValue,
+                        ])
                         ->hint('สายการเสนอเอกสารจะวิ่งไปหารอง ผอ. ประจำกลุ่มงานนี้โดยอัตโนมัติ') ?>
+                    <div id="department-other-wrapper" class="<?= $selectedDepartmentValue === Document::DEPARTMENT_OTHER_VALUE ? '' : 'd-none' ?> mt-2 p-2 rounded border bg-light">
+                        <?= $activeForm->field($form->document, 'department_other_text', [
+                            'options' => ['class' => 'mb-0'],
+                        ])->textInput([
+                            'maxlength' => 120,
+                            'placeholder' => 'เช่น ผอ., สหวิทยาเขต, คณะกรรมการสถานศึกษา',
+                        ])->hint('ข้อความนี้จะประทับที่ข้อ 6 (อื่น ๆ) บนตราประทับ และมอบกลุ่มบริหารทั่วไปเป็นผู้ดูแล') ?>
+                    </div>
                 </div>
                 <div class="col-md-6">
                     <?php $systemApprover = \common\models\SystemSetting::getDocumentApprover(); ?>
@@ -288,6 +310,7 @@ $thaiTime = static function (?string $time): string {
 
     <script type="application/json" id="deputy-dept-json"><?= json_encode($deputyByDept, JSON_UNESCAPED_UNICODE) ?></script>
     <script type="application/json" id="default-deputy-json"><?= json_encode($allDeputyNames !== [] ? implode(', ', $allDeputyNames) : '(ยังไม่มีผู้ใช้บทบาท รอง ผอ. ในระบบ)', JSON_UNESCAPED_UNICODE) ?></script>
+    <script type="application/json" id="general-dept-id-json"><?= json_encode($generalDeptId) ?></script>
 </div>
 
 <?php
@@ -300,12 +323,15 @@ $this->registerJs(<<<'JS'
     const receiveDateOutput = document.querySelector('[data-stamp-preview="receive-date"]');
     const receiveTimeOutput = document.querySelector('[data-stamp-preview="receive-time"]');
     const departmentInput = document.getElementById('document-department_id');
+    const departmentOtherWrapper = document.getElementById('department-other-wrapper');
+    const departmentOtherInput = document.getElementById('document-department_other_text');
     const deputyNameOutput = document.getElementById('preview-deputy-name');
     const deputyDeptOutput = document.getElementById('preview-deputy-dept');
     const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 
     let deputyByDeptMap = {};
     let defaultDeputyText = '(ยังไม่มีผู้ใช้บทบาท รอง ผอ. ในระบบ)';
+    let generalDeptId = null;
     try {
         const jsonEl = document.getElementById('deputy-dept-json');
         if (jsonEl && jsonEl.textContent) {
@@ -314,6 +340,10 @@ $this->registerJs(<<<'JS'
         const defaultEl = document.getElementById('default-deputy-json');
         if (defaultEl && defaultEl.textContent) {
             defaultDeputyText = JSON.parse(defaultEl.textContent);
+        }
+        const generalEl = document.getElementById('general-dept-id-json');
+        if (generalEl && generalEl.textContent) {
+            generalDeptId = JSON.parse(generalEl.textContent);
         }
     } catch (e) {
         console.error('Error parsing deputy JSON', e);
@@ -358,14 +388,30 @@ $this->registerJs(<<<'JS'
     }
 
     function refreshDeputyPreview() {
-        if (!deputyNameOutput) return;
         const deptId = departmentInput ? departmentInput.value : '';
-        if (deptId && deputyByDeptMap[deptId]) {
-            deputyNameOutput.textContent = deputyByDeptMap[deptId];
+        const isOther = deptId === 'other';
+
+        if (departmentOtherWrapper) {
+            departmentOtherWrapper.classList.toggle('d-none', !isOther);
+        }
+        if (departmentOtherInput) {
+            departmentOtherInput.required = isOther;
+        }
+
+        if (!deputyNameOutput) return;
+        const effectiveDeptId = isOther && generalDeptId ? String(generalDeptId) : deptId;
+
+        if (isOther) {
+            deputyNameOutput.textContent = (effectiveDeptId && deputyByDeptMap[effectiveDeptId]) ? deputyByDeptMap[effectiveDeptId] : defaultDeputyText;
+            if (deputyDeptOutput) {
+                deputyDeptOutput.textContent = 'ประจำกลุ่มบริหารทั่วไป (ดูแลเอกสารอื่น ๆ)';
+            }
+        } else if (effectiveDeptId && deputyByDeptMap[effectiveDeptId]) {
+            deputyNameOutput.textContent = deputyByDeptMap[effectiveDeptId];
             if (deputyDeptOutput && departmentInput.selectedIndex > 0) {
                 deputyDeptOutput.textContent = 'ประจำกลุ่มงาน' + departmentInput.options[departmentInput.selectedIndex].text;
             }
-        } else if (deptId) {
+        } else if (effectiveDeptId) {
             deputyNameOutput.textContent = defaultDeputyText;
             if (deputyDeptOutput && departmentInput.selectedIndex > 0) {
                 deputyDeptOutput.textContent = 'กำกับดูแลกลุ่มงาน' + departmentInput.options[departmentInput.selectedIndex].text;
