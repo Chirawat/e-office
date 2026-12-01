@@ -246,16 +246,26 @@ class DocumentController extends Controller
             ->with(['department', 'originalFile'])
             ->orderBy(['{{%document}}.[[updated_at]]' => SORT_DESC, '{{%document}}.[[id]]' => SORT_DESC]);
 
+        // ดึง ID หนังสือที่ถูกมอบหมายตรงถึงตนเองและยังไม่ได้รับทราบ (รองรับกรณี ผอ./Admin ส่งต่อให้ผู้บริหารหรือธุรการ)
+        $directPendingDocIds = DocumentAssignment::find()
+            ->select('document_id')
+            ->where([
+                'assigned_to' => $identity->id,
+                'status' => DocumentAssignment::STATUS_PENDING,
+            ])
+            ->column();
+        $directPendingDocIds = array_map('intval', $directPendingDocIds);
+
         if ($identity->hasRole(User::ROLE_ADMIN)) {
             $docQuery->where(['{{%document}}.[[status]]' => $statuses]);
         } elseif ($identity->role === User::ROLE_DEPUTY_DIRECTOR && !$isTopExecutive) {
-            // รอง ผอ. / ผู้ช่วย ผอ.: แสดงเฉพาะหนังสือรอพิจารณาในกลุ่มงานที่ตนเองกำกับดูแล (หรือที่ตนเป็นผู้ตรวจ)
+            // รอง ผอ. / ผู้ช่วย ผอ.: แสดงเฉพาะหนังสือรอพิจารณาในกลุ่มงานที่ตนเองกำกับดูแล (หรือที่ตนเป็นผู้ตรวจ หรือที่ถูกมอบหมายตรงถึงตน)
             $deptIds = $identity->departmentIds();
             $deputyPendingCond = ['and', ['{{%document}}.[[status]]' => $statuses]];
             if ($deptIds !== []) {
                 $deputyPendingCond[] = ['or', ['{{%document}}.[[department_id]]' => $deptIds], ['{{%document}}.[[department_id]]' => null]];
             }
-            $docQuery->where([
+            $deputyOrConds = [
                 'or',
                 $deputyPendingCond,
                 [
@@ -263,7 +273,15 @@ class DocumentController extends Controller
                     ['{{%document}}.[[status]]' => Document::STATUS_SUBMITTED_TO_APPROVER],
                     ['{{%document}}.[[approver_id]]' => $identity->id],
                 ],
-            ]);
+            ];
+            if ($directPendingDocIds !== []) {
+                $deputyOrConds[] = [
+                    'and',
+                    ['{{%document}}.[[status]]' => Document::STATUS_ASSIGNED],
+                    ['{{%document}}.[[id]]' => $directPendingDocIds],
+                ];
+            }
+            $docQuery->where($deputyOrConds);
         } elseif ($identity->role === User::ROLE_STAFF || $identity->role === User::ROLE_GENERAL_USER) {
             $assignedScopeQuery = Document::find();
             $this->applyStaffAssignmentScope($assignedScopeQuery, $identity);
@@ -280,7 +298,7 @@ class DocumentController extends Controller
             ];
             $docQuery->where($staffConds);
         } else {
-            $docQuery->where([
+            $otherOrConds = [
                 'or',
                 ['{{%document}}.[[status]]' => $statuses],
                 [
@@ -288,7 +306,15 @@ class DocumentController extends Controller
                     ['{{%document}}.[[status]]' => Document::STATUS_SUBMITTED_TO_APPROVER],
                     ['{{%document}}.[[approver_id]]' => $identity->id],
                 ],
-            ]);
+            ];
+            if ($directPendingDocIds !== []) {
+                $otherOrConds[] = [
+                    'and',
+                    ['{{%document}}.[[status]]' => Document::STATUS_ASSIGNED],
+                    ['{{%document}}.[[id]]' => $directPendingDocIds],
+                ];
+            }
+            $docQuery->where($otherOrConds);
         }
 
         if ($keyword !== '') {
@@ -463,8 +489,12 @@ class DocumentController extends Controller
         $staffQuery = User::find()
             ->with(['department'])
             ->where(['status' => User::STATUS_ACTIVE])
-            ->andWhere(['role' => [User::ROLE_GENERAL_USER, User::ROLE_OFFICER, User::ROLE_STAFF]])
             ->orderBy([new \yii\db\Expression("COALESCE(NULLIF(fullname, ''), username) ASC")]);
+
+        // ผอ. และ Admin ส่งต่อให้ผู้ปฏิบัติได้ทุกคนรวมทั้งผู้บริหาร; บทบาทอื่นส่งต่อให้ครู/ธุรการ/หัวหน้ากลุ่มงาน
+        if (!$identity instanceof User || !$identity->hasRole([User::ROLE_ADMIN, User::ROLE_DIRECTOR])) {
+            $staffQuery->andWhere(['role' => [User::ROLE_GENERAL_USER, User::ROLE_OFFICER, User::ROLE_STAFF]]);
+        }
 
         return $this->render('view', [
             'model' => $model,
@@ -1072,7 +1102,10 @@ class DocumentController extends Controller
 
     public function actionForwardToStaff(int $id): Response
     {
-        $this->requireRole([User::ROLE_STAFF, User::ROLE_DEPUTY_DIRECTOR], 'เฉพาะหัวหน้ากลุ่มงาน หรือรอง ผอ./ผู้ช่วย ผอ. เท่านั้นที่ส่งต่อผู้ปฏิบัติได้');
+        $this->requireRole(
+            [User::ROLE_STAFF, User::ROLE_DEPUTY_DIRECTOR, User::ROLE_DIRECTOR, User::ROLE_ADMIN],
+            'เฉพาะผู้อำนวยการ รอง ผอ./ผู้ช่วย ผอ. หัวหน้ากลุ่มงาน หรือผู้ดูแลระบบเท่านั้นที่ส่งต่อผู้ปฏิบัติได้'
+        );
 
         $model = $this->findModel($id);
         if ($model->status !== Document::STATUS_ASSIGNED) {
@@ -1096,21 +1129,23 @@ class DocumentController extends Controller
             return $this->redirect(['view', 'id' => $model->id]);
         }
 
-        $staffList = User::find()
+        $identity = Yii::$app->user->identity;
+        $staffFindQuery = User::find()
             ->with('departments')
             ->where([
                 'id' => $assignedIds,
                 'status' => User::STATUS_ACTIVE,
-                'role' => [User::ROLE_GENERAL_USER, User::ROLE_OFFICER, User::ROLE_STAFF],
-            ])
-            ->all();
+            ]);
+        // ผอ. และ Admin ส่งต่อให้ผู้ปฏิบัติได้ทุกคนรวมทั้งผู้บริหาร
+        if (!$identity instanceof User || !$identity->hasRole([User::ROLE_ADMIN, User::ROLE_DIRECTOR])) {
+            $staffFindQuery->andWhere(['role' => [User::ROLE_GENERAL_USER, User::ROLE_OFFICER, User::ROLE_STAFF]]);
+        }
+        $staffList = $staffFindQuery->all();
 
         if ($staffList === []) {
             Yii::$app->session->setFlash('error', 'กรุณาเลือกผู้ปฏิบัติที่ยังใช้งานอยู่');
             return $this->redirect(['view', 'id' => $model->id]);
         }
-
-        $identity = Yii::$app->user->identity;
         $selectedStaffById = [];
         foreach ($staffList as $staffUser) {
             $selectedStaffById[(int) $staffUser->id] = $staffUser;
@@ -1285,7 +1320,7 @@ class DocumentController extends Controller
         if (!$identity instanceof User || !$identity->canForwardDocumentToUser()) {
             return false;
         }
-        if ($identity->role === User::ROLE_ADMIN) {
+        if ($identity->hasRole([User::ROLE_ADMIN, User::ROLE_DIRECTOR])) {
             return true;
         }
         if ($identity->role === User::ROLE_DEPUTY_DIRECTOR) {

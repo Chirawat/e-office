@@ -184,7 +184,7 @@ if ($identity instanceof User) {
 
 $canForwardAssignment = false;
 if ($identity instanceof User && $canForwardDocument && $model->status === Document::STATUS_ASSIGNED) {
-    if ($identity->role === User::ROLE_ADMIN) {
+    if ($identity->hasRole([User::ROLE_ADMIN, User::ROLE_DIRECTOR])) {
         $canForwardAssignment = true;
     } elseif ($identity->role === User::ROLE_DEPUTY_DIRECTOR) {
         $canForwardAssignment = $identity->canGiveDeputyComment($model->department_id) || $hasSignedByMe;
@@ -235,15 +235,21 @@ if ($identity instanceof User && $canCompleteDocument && $model->status !== Docu
 }
 
 // จัดกลุ่มบุคลากรตามกลุ่มสาระการเรียนรู้สำหรับการเลือกมอบหมาย (รองรับข้ามกลุ่มงานและเลือกหลายคน)
-$staffGroupedByArea = [];
+$staffGroupedByArea = [
+    'ผู้บริหารสถานศึกษา' => [],
+];
 foreach (array_keys(User::learningAreaOptions()) as $areaKey) {
     $staffGroupedByArea[$areaKey] = [];
 }
 $staffGroupedByArea['ยังไม่ระบุกลุ่มสาระ'] = [];
 foreach ($staffUsers as $staffUser) {
-    $areaKey = !empty($staffUser->learning_area) && isset($staffGroupedByArea[$staffUser->learning_area])
-        ? $staffUser->learning_area
-        : 'ยังไม่ระบุกลุ่มสาระ';
+    if (in_array($staffUser->role, [User::ROLE_DIRECTOR, User::ROLE_DEPUTY_DIRECTOR], true)) {
+        $areaKey = 'ผู้บริหารสถานศึกษา';
+    } else {
+        $areaKey = !empty($staffUser->learning_area) && isset($staffGroupedByArea[$staffUser->learning_area])
+            ? $staffUser->learning_area
+            : 'ยังไม่ระบุกลุ่มสาระ';
+    }
     $staffGroupedByArea[$areaKey][] = $staffUser;
 }
 $staffGroupedByArea = array_filter($staffGroupedByArea, static fn (array $list): bool => $list !== []);
