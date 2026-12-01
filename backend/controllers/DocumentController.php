@@ -95,30 +95,15 @@ class DocumentController extends Controller
         // ฐานการนับจำนวนหนังสือสำหรับแต่ละแท็บ
         $countQuery = Document::find();
 
-        if ($identity instanceof User && !$identity->hasRole([User::ROLE_ADMIN, User::ROLE_DIRECTOR])) {
-            if ($identity->role === User::ROLE_DEPUTY_DIRECTOR) {
-                // รอง ผอ. / ผู้ช่วย ผอ. (ที่ไม่ได้รักษาการ ผอ.): เห็นหนังสือทั้งหมดในกลุ่มงานที่ตนเองกำกับดูแล
-                $deptIds = $identity->departmentIds();
-                if ($deptIds !== []) {
-                    $deputyScopeCond = [
-                        'or',
-                        ['{{%document}}.[[department_id]]' => $deptIds],
-                        ['{{%document}}.[[department_id]]' => null],
-                        ['{{%document}}.[[approver_id]]' => $identity->id],
-                    ];
-                    $query->andWhere($deputyScopeCond);
-                    $countQuery->andWhere($deputyScopeCond);
-                    $departments = array_values(array_filter(
-                        $departments,
-                        static fn (Department $dept): bool => in_array((int) $dept->id, $deptIds, true)
-                    ));
-                }
-            } elseif ($identity->role === User::ROLE_STAFF || $identity->role === User::ROLE_GENERAL_USER) {
-                $query->andWhere(['{{%document}}.[[status]]' => [Document::STATUS_ASSIGNED, Document::STATUS_COMPLETED]]);
-                $query->andWhere(['{{%document}}.[[confidentiality]]' => 'normal']);
-                $countQuery->andWhere(['{{%document}}.[[status]]' => [Document::STATUS_ASSIGNED, Document::STATUS_COMPLETED]]);
-                $countQuery->andWhere(['{{%document}}.[[confidentiality]]' => 'normal']);
-            }
+        if (
+            $identity instanceof User
+            && !$identity->hasRole([User::ROLE_ADMIN, User::ROLE_DIRECTOR])
+            && ($identity->role === User::ROLE_STAFF || $identity->role === User::ROLE_GENERAL_USER)
+        ) {
+            $query->andWhere(['{{%document}}.[[status]]' => [Document::STATUS_ASSIGNED, Document::STATUS_COMPLETED]]);
+            $query->andWhere(['{{%document}}.[[confidentiality]]' => 'normal']);
+            $countQuery->andWhere(['{{%document}}.[[status]]' => [Document::STATUS_ASSIGNED, Document::STATUS_COMPLETED]]);
+            $countQuery->andWhere(['{{%document}}.[[confidentiality]]' => 'normal']);
         }
 
         // คัดกรองตามกลุ่มงานหากมีการเลือกแท็บ
